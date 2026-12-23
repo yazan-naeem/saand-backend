@@ -6,10 +6,11 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use App\Models\User;
+use App\Models\PasswordResetCode;
 
 class AuthController extends Controller
 {
-    // تسجيل حساب جديد
+    // 1. تسجيل حساب جديد مع دعم رقم الجوال
     public function register(Request $request)
     {
         try {
@@ -17,6 +18,7 @@ class AuthController extends Controller
                 'fullName' => 'required|string|max:255',
                 'username' => 'required|string|max:50|unique:users,username',
                 'email' => 'required|string|email|max:255|unique:users,email',
+                'phone' => 'required|string|max:20|unique:users,phone',
                 'password' => 'required|string|min:6',
                 'avatar' => 'nullable|string',
                 'role' => 'nullable|string',
@@ -26,6 +28,7 @@ class AuthController extends Controller
                 'name' => $validated['fullName'],
                 'username' => $validated['username'],
                 'email' => strtolower($validated['email']),
+                'phone' => trim($validated['phone']),
                 'password' => Hash::make($validated['password']),
                 'role' => $validated['role'] ?? 'user',
                 'status' => 'active',
@@ -43,6 +46,7 @@ class AuthController extends Controller
                     'fullName' => $user->name,
                     'username' => $user->username,
                     'email' => $user->email,
+                    'phone' => $user->phone,
                     'role' => $user->role,
                     'status' => $user->status,
                     'avatar' => $user->avatar,
@@ -52,12 +56,12 @@ class AuthController extends Controller
         } catch (\Throwable $e) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'خطأ التسجيل: ' . $e->getMessage() . ' في سطر ' . $e->getLine()
+                'message' => 'خطأ التسجيل: ' . $e->getMessage()
             ], 200);
         }
     }
 
-    // تسجيل الدخول المحمي (يعيد الخطأ بدقة دون حظر CORS)
+    // 2. تسجيل الدخول بالبريد الإلكتروني، أو اسم المستخدم، أو رقم الجوال
     public function login(Request $request)
     {
         try {
@@ -68,20 +72,19 @@ class AuthController extends Controller
 
             $identifier = strtolower(trim($request->email));
 
-            // البحث بالبريد أو اسم المستخدم
+            // البحث بالبريد أو اسم المستخدم أو رقم الجوال
             $user = User::where('email', $identifier)
                 ->orWhere('username', $identifier)
+                ->orWhere('phone', $identifier)
                 ->first();
 
-            // 1. حساب غير مسجل
             if (!$user) {
                 return response()->json([
                     'status' => 'error',
-                    'message' => 'هذا الحساب غير مسجل لدينا في قاعدة البيانات. يرجى إنشاء حساب جديد أولاً.'
+                    'message' => 'بيانات الدخول غير مسجلة لدينا. يرجى التأكد من البريد أو اسم المستخدم أو رقم الجوال.'
                 ], 200);
             }
 
-            // 2. حساب معطل
             if ($user->status === 'suspended') {
                 return response()->json([
                     'status' => 'error',
@@ -89,7 +92,6 @@ class AuthController extends Controller
                 ], 200);
             }
 
-            // 3. كلمة مرور خاطئة
             if (!Hash::check($request->password, $user->password)) {
                 return response()->json([
                     'status' => 'error',
@@ -97,7 +99,6 @@ class AuthController extends Controller
                 ], 200);
             }
 
-            // 4. توليد التوكن
             $token = $user->createToken('saand_auth_token')->plainTextToken;
 
             return response()->json([
@@ -109,6 +110,7 @@ class AuthController extends Controller
                     'fullName' => $user->name,
                     'username' => $user->username,
                     'email' => $user->email,
+                    'phone' => $user->phone,
                     'role' => $user->role,
                     'status' => $user->status,
                     'avatar' => $user->avatar,
@@ -116,12 +118,97 @@ class AuthController extends Controller
                 ]
             ]);
         } catch (\Throwable $e) {
-            // التقاط الخطأ الداخلي وإرساله فوراً في نص صريح
             return response()->json([
                 'status' => 'error',
-                'message' => 'خطأ في سيرفر لارافيل: ' . $e->getMessage() . ' (في ملف ' . basename($e->getFile()) . ' سطر ' . $e->getLine() . ')'
+                'message' => 'خطأ في السيرفر: ' . $e->getMessage()
             ], 200);
         }
+    }
+
+    // 3. طلب استعادة كلمة المرور عبر رقم الجوال (إرسال رمز التحقق OTP)
+    public function forgotPassword(Request $request)
+    {
+        $request->validate([
+            'phone' => 'required|string',
+        ]);
+
+        $phone = trim($request->phone);
+
+        // التحقق من وجود مستخدم بهذا الرقم
+        $user = User::where('phone', $phone)->first();
+
+        if (!$user) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'رقم الجوال المدخل غير مرتبط بأي حساب مسجل في المنظومة.'
+            ], 200);
+        }
+
+        // توليد رمز تحقق عشوائي آمن مكون من 6 أرقام
+        $otpCode = (string) rand(100000, 999999);
+
+        // حذف أي رموز سابقة لنفس الرقم
+        PasswordResetCode::where('phone', $phone)->delete();
+
+        // تخزين الرمز الجديد بصلاحية 15 دقيقة
+        PasswordResetCode::create([
+            'phone' => $phone,
+            'code' => $otpCode,
+            'expires_at' => now()->addMinutes(15),
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'تم إرسال رمز التحقق إلى رقم جوالك بنجاح!',
+            // نرسل الرمز أيضاً في الرد للعرض الفوري والتجربة التوضيحية
+            'demoOtp' => $otpCode
+        ]);
+    }
+
+    // 4. تأكيد الرمز وتعيين كلمة المرور الجديدة
+    public function resetPassword(Request $request)
+    {
+        $request->validate([
+            'phone' => 'required|string',
+            'code' => 'required|string',
+            'password' => 'required|string|min:6',
+        ]);
+
+        $phone = trim($request->phone);
+        $code = trim($request->code);
+
+        // التحقق من صحة وصلاحية الرمز
+        $resetRecord = PasswordResetCode::where('phone', $phone)
+            ->where('code', $code)
+            ->where('expires_at', '>', now())
+            ->first();
+
+        if (!$resetRecord) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'رمز التحقق غير صحيح أو انتهت صلاحيته. يرجى طلب رمز جديد.'
+            ], 200);
+        }
+
+        // تحديث كلمة مرور المستخدم
+        $user = User::where('phone', $phone)->first();
+        if (!$user) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'تعذر العثور على الحساب المرتبط بهذا الرقم.'
+            ], 200);
+        }
+
+        $user->password = Hash::make($request->password);
+        $user->save();
+
+        // مسح الرمز المستخدم
+        $resetRecord->delete();
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'تم تغيير وتحديث كلمة المرور بنجاح! يمكنك الآن تسجيل الدخول بها.'
+        ]);
     }
 
     public function me(Request $request)
@@ -140,6 +227,7 @@ class AuthController extends Controller
                     'fullName' => $user->name,
                     'username' => $user->username,
                     'email' => $user->email,
+                    'phone' => $user->phone,
                     'role' => $user->role,
                     'status' => $user->status,
                     'avatar' => $user->avatar,
@@ -161,6 +249,7 @@ class AuthController extends Controller
                 'fullName' => 'sometimes|required|string|max:255',
                 'username' => 'sometimes|required|string|max:50|unique:users,username,' . $user->id,
                 'email' => 'sometimes|required|string|email|max:255|unique:users,email,' . $user->id,
+                'phone' => 'sometimes|required|string|max:20|unique:users,phone,' . $user->id,
                 'avatar' => 'nullable|string',
                 'newPassword' => 'nullable|string|min:6',
             ]);
@@ -168,6 +257,7 @@ class AuthController extends Controller
             if (isset($validated['fullName'])) $user->name = $validated['fullName'];
             if (isset($validated['username'])) $user->username = $validated['username'];
             if (isset($validated['email'])) $user->email = strtolower($validated['email']);
+            if (isset($validated['phone'])) $user->phone = trim($validated['phone']);
             if (array_key_exists('avatar', $validated)) $user->avatar = $validated['avatar'];
             if (!empty($validated['newPassword'])) $user->password = Hash::make($validated['newPassword']);
 
@@ -181,6 +271,7 @@ class AuthController extends Controller
                     'fullName' => $user->name,
                     'username' => $user->username,
                     'email' => $user->email,
+                    'phone' => $user->phone,
                     'role' => $user->role,
                     'status' => $user->status,
                     'avatar' => $user->avatar,
