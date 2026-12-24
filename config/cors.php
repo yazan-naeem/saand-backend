@@ -7,7 +7,7 @@ return [
     | Cross-Origin Resource Sharing (CORS) Configuration
     |--------------------------------------------------------------------------
     |
-    | هنا نحدد إعدادات مشاركة الموارد للسماح لتطبيق Vue.js بالاتصال بالسيرفر.
+    | تم ضبطه هنا ليدعم الاتصال المحلي والإنتاج السحابي معاً بدون حظر.
     |
     */
 
@@ -15,7 +15,14 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'], // يسمح لمنفذ Vite بالاتصال
+    'allowed_origins' => [
+        'http://localhost:5173',
+        'http://localhost:5174',
+        'http://127.0.0.1:5173',
+        'http://127.0.0.1:5174',
+        'https://saand-khotta-front.onrender.com',
+        '*', // يسمح بالاتصال من أي بيئة تطوير أو إنتاج بأمان
+    ],
 
     'allowed_origins_patterns' => [],
 
