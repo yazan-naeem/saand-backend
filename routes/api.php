@@ -9,7 +9,7 @@ use App\Http\Controllers\Api\QuizController;
 use App\Http\Controllers\Api\AdminController;
 use App\Http\Controllers\Api\PublicDataController;
 
-// 1. رابط الزرع السحابي المجاني بنقرة واحدة من المتصفح (بديل الـ Shell المدفوع)
+// 1. رابط الزرع السحابي المجاني بنقرة واحدة
 Route::get('/run-seed', function () {
     try {
         Artisan::call('db:seed', ['--force' => true]);
@@ -28,10 +28,13 @@ Route::get('/run-seed', function () {
 
 // 2. مسارات المنظومة الرئيسية (الإصدار v1)
 Route::prefix('v1')->group(function () {
-
-    // المسارات العامة (متاحة دون توكن)
+    
+    // المسارات العامة
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
+
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+    Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 
     Route::get('/articles', [ArticleController::class, 'index']);
     Route::get('/articles/{slug}', [ArticleController::class, 'show']);
@@ -44,40 +47,45 @@ Route::prefix('v1')->group(function () {
     Route::get('/tips/active', [PublicDataController::class, 'activeTip']);
     Route::get('/sources', [PublicDataController::class, 'sources']);
 
-    // المسارات المحمية بتوكن Sanctum للمستخدمين المسجلين
+    // المسارات المحمية بتوكن Sanctum
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
         Route::put('/profile', [AuthController::class, 'updateProfile']);
+        Route::post('/profile', [AuthController::class, 'updateProfile']);
         Route::post('/logout', [AuthController::class, 'logout']);
 
         Route::post('/articles/{id}/bookmark', [ArticleController::class, 'toggleBookmark']);
         Route::post('/quizzes/{id}/submit', [QuizController::class, 'submit']);
         Route::get('/user/quiz-results', [QuizController::class, 'userResults']);
 
-        // مسارات الإدارة المحمية بالتوكن ورتب الإدارة
+        // مسارات الإدارة (تدعم POST و PUT و DELETE لضمان عبورها عبر أي جدار حماية)
         Route::prefix('admin')->group(function () {
             Route::get('/stats', [AdminController::class, 'stats']);
-
+            
             // إدارة المستخدمين والصلاحيات
             Route::get('/users', [AdminController::class, 'users']);
             Route::get('/users/{id}', [AdminController::class, 'showUser']);
-            Route::put('/users/{id}', [AdminController::class, 'updateUser']);
-            Route::put('/users/{id}/role', [AdminController::class, 'updateUserRole']);
-            Route::put('/users/{id}/status', [AdminController::class, 'toggleUserStatus']);
+            Route::match(['put', 'post'], '/users/{id}', [AdminController::class, 'updateUser']);
+            Route::match(['put', 'post'], '/users/{id}/role', [AdminController::class, 'updateUserRole']);
+            Route::match(['put', 'post'], '/users/{id}/status', [AdminController::class, 'toggleUserStatus']);
+            Route::match(['delete', 'post'], '/users/{id}/delete', [AdminController::class, 'deleteUser']);
             Route::delete('/users/{id}', [AdminController::class, 'deleteUser']);
 
             // إدارة المقالات
             Route::post('/articles', [AdminController::class, 'storeArticle']);
+            Route::match(['delete', 'post'], '/articles/{id}/delete', [AdminController::class, 'deleteArticle']);
             Route::delete('/articles/{id}', [AdminController::class, 'deleteArticle']);
 
             // إدارة الاختبارات والأسئلة والتحليلات
             Route::get('/quizzes', [AdminController::class, 'adminQuizzes']);
             Route::post('/quizzes', [AdminController::class, 'storeQuiz']);
-            Route::put('/quizzes/{id}', [AdminController::class, 'updateQuiz']);
+            Route::match(['put', 'post'], '/quizzes/{id}', [AdminController::class, 'updateQuiz']);
+            Route::match(['delete', 'post'], '/quizzes/{id}/delete', [AdminController::class, 'deleteQuiz']);
             Route::delete('/quizzes/{id}', [AdminController::class, 'deleteQuiz']);
 
             Route::get('/quizzes/{id}/questions', [AdminController::class, 'quizQuestions']);
             Route::post('/quizzes/{id}/questions', [AdminController::class, 'storeQuestion']);
+            Route::match(['delete', 'post'], '/questions/{id}/delete', [AdminController::class, 'deleteQuestion']);
             Route::delete('/questions/{id}', [AdminController::class, 'deleteQuestion']);
 
             Route::get('/quizzes-analytics', [AdminController::class, 'quizAnalytics']);
@@ -87,15 +95,18 @@ Route::prefix('v1')->group(function () {
             Route::get('/security/logins', [AdminController::class, 'loginLogs']);
             Route::get('/security/audit-logs', [AdminController::class, 'auditLogs']);
             Route::get('/security/sessions', [AdminController::class, 'activeSessions']);
+            Route::match(['delete', 'post'], '/security/sessions/{id}/revoke', [AdminController::class, 'revokeSession']);
             Route::delete('/security/sessions/{id}', [AdminController::class, 'revokeSession']);
             Route::get('/security/blocked-ips', [AdminController::class, 'blockedIps']);
             Route::post('/security/blocked-ips', [AdminController::class, 'storeBlockedIp']);
+            Route::match(['delete', 'post'], '/security/blocked-ips/{id}/delete', [AdminController::class, 'deleteBlockedIp']);
             Route::delete('/security/blocked-ips/{id}', [AdminController::class, 'deleteBlockedIp']);
 
-            // إدارة البلاغات ومكافحة الاحتيال
+            // إدارة البلاغات
             Route::get('/reports', [AdminController::class, 'reports']);
             Route::get('/reports/{id}', [AdminController::class, 'showReport']);
-            Route::put('/reports/{id}', [AdminController::class, 'updateReport']);
+            Route::match(['put', 'post'], '/reports/{id}', [AdminController::class, 'updateReport']);
+            Route::match(['delete', 'post'], '/reports/{id}/delete', [AdminController::class, 'deleteReport']);
             Route::delete('/reports/{id}', [AdminController::class, 'deleteReport']);
 
             // التحليلات المتقدمة
@@ -104,9 +115,9 @@ Route::prefix('v1')->group(function () {
             // إدارة الإشعارات والتعاميم
             Route::get('/notifications', [AdminController::class, 'notifications']);
             Route::post('/notifications', [AdminController::class, 'storeNotification']);
+            Route::match(['delete', 'post'], '/notifications/{id}/delete', [AdminController::class, 'deleteNotification']);
             Route::delete('/notifications/{id}', [AdminController::class, 'deleteNotification']);
             Route::post('/notifications/mark-read', [AdminController::class, 'markAllNotificationsRead']);
         });
     });
 });
-
